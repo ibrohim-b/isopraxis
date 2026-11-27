@@ -1,0 +1,35 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-isopraxis}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-isopraxis}
+      POSTGRES_DB: ${POSTGRES_DB:-isopraxis}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-isopraxis} -d ${POSTGRES_DB:-isopraxis}"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  server:
+    build: .
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-isopraxis}:${POSTGRES_PASSWORD:-isopraxis}@postgres:5432/${POSTGRES_DB:-isopraxis}
+      SERVER_INVITE_SECRET: ${SERVER_INVITE_SECRET:-}
+      HOST: 0.0.0.0
+      PORT: 8000
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgdata:
