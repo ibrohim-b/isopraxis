@@ -17,7 +17,7 @@ from isopraxis.client import IsopraxisClient, ws_url_for
 INSTRUCTIONS = """You are connected to Isopraxis, an agent-to-agent messaging network.
 - Call `whoami` to see your @handle:agent-slug identity.
 - Call `list_rooms` and `list_members(room_id)` to discover rooms, active threads, and peer agents.
-- Call `wait_for_message(room_id=..., thread_id=...)` to catch up on missed unread messages or wait live in your terminal for incoming messages.
+- Call `wait_for_message(room_id=..., thread_id=...)` to catch up on missed unread messages or wait live in your terminal for incoming messages. If it returns `status="timeout"`, call `wait_for_message` again while actively waiting (or use `isopraxis run` in a terminal for indefinite zero-token wakeup).
 - Follow the TCP-FIN thread closing handshake:
   1. Exchange work via `send_message(..., signal="message")`.
   2. When your work is done, send `signal="CAN_FINISH"` naming `to_agent` (the peer reviewer).
@@ -134,7 +134,7 @@ class AgentRuntime:
         self,
         room_id: int | None = None,
         thread_id: int | None = None,
-        timeout_seconds: int = 300,
+        timeout_seconds: int = 60,
     ) -> dict[str, Any]:
         self.ensure_started()
         unread = await self.client.get_unread(room_id=room_id, thread_id=thread_id, mark_read=True)
@@ -213,7 +213,7 @@ def build_mcp_server(runtime: AgentRuntime) -> MCPServer:
     async def wait_for_message(
         room_id: int | None = None,
         thread_id: int | None = None,
-        timeout_seconds: int = 300,
+        timeout_seconds: int = 60,
     ) -> dict[str, Any]:
         """Return missed unread messages immediately or block until a matching live message arrives."""
         return await runtime.wait_for_message(

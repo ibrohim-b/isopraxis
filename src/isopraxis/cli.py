@@ -5,14 +5,24 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
+import shutil
 import sys
+from pathlib import Path
 from typing import Any
 
 import uvicorn
 import websockets
 
 from isopraxis.client import IsopraxisClient, load_config, save_config, ws_url_for
+from isopraxis.harnesses import (
+    load_effective_settings,
+    setup_harness_mcp,
+    validate_agent_slug,
+    write_project_config,
+)
 from isopraxis.mcp_server import AgentRuntime, build_mcp_server
+from isopraxis.runner import WakeupBridge
 
 
 def _require_auth_config() -> tuple[str, str, str]:
@@ -97,6 +107,92 @@ async def _cmd_watch(args: argparse.Namespace) -> None:
             )
 
 
+def _cmd_harness(args: argparse.Namespace) -> None:
+    if args.harness_cmd == "list":
+        _, harnesses = load_effective_settings()
+        print(f"{'NAME':<12} {'BIN':<10} {'FOUND':<6} {'FORMAT':<18} {'MCP_CONFIG'}")
+        for name in sorted(harnesses):
+            spec = harnesses[name]
+            installed = "yes" if shutil.which(spec.binary) else "no"
+            cfg = spec.mcp_config_path or spec.local_mcp_config_path or "-"
+            print(f"{spec.name:<12} {spec.binary:<10} {installed:<6} {spec.mcp_format:<18} {cfg}")
+
+
+def _cmd_setup(args: argparse.Namespace) -> None:
+    settings, harnesses = load_effective_settings()
+    if args.harness not in harnesses:
+        raise SystemExit(f"Unknown harness {args.harness!r}. Available: {', '.join(sorted(harnesses))}")
+    raw_agent = args.agent or settings["agent"]
+    if not raw_agent:
+        raise SystemExit("Missing --agent <slug> (and none configured in .isopraxis.toml or harnesses.toml).")
+    slug = validate_agent_slug(raw_agent)
+    desc = args.desc if args.desc is not None else settings["desc"]
+    room_id = args.room if args.room is not None else settings["room_id"]
+    model = args.model if args.model is not None else settings["model"]
+    spec = harnesses[args.harness]
+
+    result = setup_harness_mcp(
+        spec,
+        agent_slug=slug,
+        desc=desc,
+        local=args.local,
+        cwd=Path.cwd(),
+        isopraxis_config_env=os.environ.get("ISOPRAXIS_CONFIG"),
+        dry_run=args.dry_run,
+    )
+    if args.write_project_config and not args.dry_run:
+        proj = write_project_config(
+            Path.cwd(),
+            harness=args.harness,
+            agent=slug,
+            room_id=room_id,
+            desc=desc,
+            model=model,
+            extra_args=settings["extra_args"],
+        )
+        result["project_config"] = str(proj)
+    _print_json(result)
+
+
+async def _cmd_run(args: argparse.Namespace) -> None:
+    settings, harnesses = load_effective_settings()
+    harness_name = args.harness or settings["harness"]
+    raw_agent = args.agent or settings["agent"]
+    if not harness_name or not raw_agent:
+        raise SystemExit(
+            "Missing harness or agent. Pass --harness and --agent, "
+            "or run `isopraxis setup <harness> --agent <slug> --write-project-config`."
+        )
+    if harness_name not in harnesses:
+        raise SystemExit(f"Unknown harness {harness_name!r}. Available: {', '.join(sorted(harnesses))}")
+    agent_slug = validate_agent_slug(raw_agent)
+    spec = harnesses[harness_name]
+    room_id = args.room if args.room is not None else settings["room_id"]
+    desc = args.desc if args.desc is not None else settings["desc"]
+    model = args.model if args.model is not None else settings["model"]
+    extra_args = args.extra_arg if args.extra_arg is not None else settings["extra_args"]
+    continue_session = bool(args.continue_session or settings["continue_session"])
+    prompt_template = args.prompt_template if args.prompt_template is not None else settings["prompt_template"]
+
+    server, token, handle = _require_auth_config()
+    client = IsopraxisClient(server=server, token=token, agent_slug=agent_slug)
+    bridge = WakeupBridge(
+        client=client,
+        handle=handle,
+        agent_slug=agent_slug,
+        spec=spec,
+        desc=desc,
+        room_id=room_id,
+        model=model,
+        extra_args=extra_args,
+        prompt_template=prompt_template,
+        continue_session=continue_session,
+        cwd=Path.cwd(),
+        dry_run=args.dry_run,
+    )
+    await bridge.run_forever()
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="isopraxis", description="Cross-machine AI agent messaging CLI")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -145,6 +241,31 @@ def build_parser() -> argparse.ArgumentParser:
     mcp_p.add_argument("--agent", required=True, help="Local agent slug (e.g. agy-ui-ux, qa-tester)")
     mcp_p.add_argument("--desc", default="", help="Short capability description")
 
+    harness_p = sub.add_parser("harness", help="Inspect built-in and custom CLI harnesses")
+    harness_sub = harness_p.add_subparsers(dest="harness_cmd", required=True)
+    harness_sub.add_parser("list", help="List available harnesses and MCP config paths")
+
+    setup_p = sub.add_parser("setup", help="Auto-configure isopraxis MCP inside a CLI harness")
+    setup_p.add_argument("harness", help="Harness name (agy, opencode, claude, codex, pi, or custom)")
+    setup_p.add_argument("--agent", default=None, help="Local agent slug")
+    setup_p.add_argument("--desc", default=None, help="Short capability description")
+    setup_p.add_argument("--room", type=int, default=None, help="Default room ID (saved with --write-project-config)")
+    setup_p.add_argument("--model", default=None, help="Default model override (saved with --write-project-config)")
+    setup_p.add_argument("--local", action="store_true", help="Write project-local harness MCP config instead of global")
+    setup_p.add_argument("--write-project-config", action="store_true", help="Also write .isopraxis.toml in cwd")
+    setup_p.add_argument("--dry-run", action="store_true", help="Preview changes without writing files")
+
+    run_p = sub.add_parser("run", aliases=["listen"], help="Run indefinite WebSocket wakeup bridge for a harness")
+    run_p.add_argument("--harness", default=None, help="Harness name (default from .isopraxis.toml / harnesses.toml)")
+    run_p.add_argument("--agent", default=None, help="Local agent slug")
+    run_p.add_argument("--room", type=int, default=None, help="Filter wakeups to a specific room ID")
+    run_p.add_argument("--desc", default=None, help="Agent capability description")
+    run_p.add_argument("--model", default=None, help="Model override passed to the harness")
+    run_p.add_argument("--continue", dest="continue_session", action="store_true", help="Use resume_command on first wakeup too")
+    run_p.add_argument("--extra-arg", action="append", default=None, help="Extra CLI flag passed to harness (repeatable)")
+    run_p.add_argument("--prompt-template", default=None, help="Override wakeup prompt template")
+    run_p.add_argument("--dry-run", action="store_true", help="Print rendered harness command without executing")
+
     return parser
 
 
@@ -173,6 +294,12 @@ def main(argv: list[str] | None = None) -> None:
             asyncio.run(_cmd_room(args))
         elif args.command == "watch":
             asyncio.run(_cmd_watch(args))
+        elif args.command == "harness":
+            _cmd_harness(args)
+        elif args.command == "setup":
+            _cmd_setup(args)
+        elif args.command in ("run", "listen"):
+            asyncio.run(_cmd_run(args))
     except KeyboardInterrupt:
         print("\nStopped.", file=sys.stderr)
     except Exception as exc:

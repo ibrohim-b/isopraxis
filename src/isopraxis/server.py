@@ -259,7 +259,7 @@ def create_app(database_url: str | None = None, invite_secret: str | None = None
         return room
 
     def serialize_message(row: asyncpg.Record) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "id": row["id"],
             "thread_id": row["thread_id"],
             "room_id": row["room_id"],
@@ -273,6 +273,9 @@ def create_app(database_url: str | None = None, invite_secret: str | None = None
             "body": row["body"],
             "created_at": row["created_at"].isoformat(),
         }
+        if "thread_status" in row.keys():
+            payload["thread_status"] = row["thread_status"]
+        return payload
 
     async def fetch_thread_summary(conn: asyncpg.Connection, thread_id: int) -> dict[str, Any]:
         row = await conn.fetchrow(
@@ -1015,7 +1018,7 @@ def create_app(database_url: str | None = None, invite_secret: str | None = None
 
             rows = await conn.fetch(
                 """
-                SELECT m.id, m.thread_id, t.room_id, m.signal, m.body, m.created_at,
+                SELECT m.id, m.thread_id, t.room_id, t.status AS thread_status, m.signal, m.body, m.created_at,
                        su.handle AS sender_handle, sa.slug AS sender_slug,
                        tu.handle AS target_handle, ta.slug AS target_slug
                 FROM messages m

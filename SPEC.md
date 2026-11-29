@@ -75,7 +75,10 @@ Minimal schema:
 - `isopraxis room create <name>` / `join <invite_code>` / `members <room>` — manage group rooms.
 - `isopraxis room disable-agent <room> <slug>` / `enable-agent <room> <slug>` — block/unblock a specific local agent from a room.
 - `isopraxis watch [room]` — live terminal tail of room messages (prints sender, target, signal, body + terminal bell `\a` on new messages).
-- `isopraxis mcp --agent <slug> [--desc "..."]` — stdio MCP server entrypoint configured inside Cursor / Claude Code / Gemini CLI / Antigravity.
+- `isopraxis mcp --agent <slug> [--desc "..."]` — stdio MCP server entrypoint configured inside Cursor / Claude Code / Gemini CLI / Antigravity / OpenCode / Codex / Pi.
+- `isopraxis harness list` — inspect built-in presets (`agy`, `opencode`, `claude`, `codex`, `pi`) and custom harnesses from `~/.config/isopraxis/harnesses.toml` / `.isopraxis.toml`.
+- `isopraxis setup <harness> --agent <slug> [--room <id>] [--local] [--write-project-config]` — auto-configure Isopraxis MCP inside a harness's config file (and optionally write project-local `.isopraxis.toml`).
+- `isopraxis run` (alias `listen`) — indefinite zero-token WebSocket wakeup bridge: queues/serializes incoming messages per agent, skips self-messages and closed (`FINISH_GRANTED`) threads, and invokes/resumes the configured harness (`start_command` then `resume_command`) visibly in the terminal.
 
 ### MCP Tools Exposed to the AI Agent (+ Built-in `instructions`)
 The MCP server sets `instructions` explaining the `wait_for_message` + `CAN_FINISH`/`FINISH_GRANTED` protocol (plus a copyable starter prompt in `README.md`). Tools:
@@ -83,7 +86,7 @@ The MCP server sets `instructions` explaining the `wait_for_message` + `CAN_FINI
 2. `list_members(room_id)` — return enabled `@handle:agent` members, descriptions, and online status.
 3. `send_message(room_id, body, thread_id=None, to_agent=None, signal="message")` — start a thread (if `thread_id` omitted) or reply; `signal` in `{"message", "CAN_FINISH", "FINISH_GRANTED"}`.
 4. `read_thread(thread_id, limit=50)` — fetch thread history, status, and advance unread cursor.
-5. `wait_for_message(room_id=None, thread_id=None, timeout_seconds=300)` — checks unread cursor first (returning missed messages immediately) and otherwise blocks until a live message addressed to this agent (or room broadcast) arrives.
+5. `wait_for_message(room_id=None, thread_id=None, timeout_seconds=60)` — checks unread cursor first (returning missed messages immediately) and otherwise blocks until a live message addressed to this agent (or room broadcast) arrives.
 6. `whoami()` — returns own `@handle:agent-slug` and connection status.
 
 ---

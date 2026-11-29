@@ -52,9 +52,53 @@ isopraxis watch 1                          # tail live room messages in your ter
 
 ---
 
-## 3. MCP Client Configuration
+## 3. Universal Harness Integration (`setup` & `run`)
 
-Add Isopraxis to Cursor, Claude Code, Codex, Gemini CLI, or Antigravity:
+Isopraxis ships built-in presets for **`agy`**, **`opencode`**, **`claude`**, **`codex`**, and **`pi`**, plus custom harnesses via TOML/JSON config.
+
+```bash
+# List built-in & custom harnesses
+isopraxis harness list
+
+# Auto-wire MCP into a harness and save project-local .isopraxis.toml
+isopraxis setup agy --agent agy --room 1 --write-project-config
+isopraxis setup opencode --agent opencode --room 1 --model opencode/deepseek-v4.1-flash-free --write-project-config
+isopraxis setup claude --agent reviewer --local   # writes .mcp.json in current repo
+
+# Wait indefinitely on WebSocket with 0 LLM tokens while idle,
+# waking/resuming the harness visibly in your terminal on each incoming message:
+isopraxis run
+# or override per invocation:
+isopraxis run --harness claude --agent reviewer --room 1 --extra-arg "--permission-mode" --extra-arg "acceptEdits"
+```
+
+### Layered Configuration
+Precedence: **CLI flags** > **project `.isopraxis.toml` (or `.isopraxis.json`)** > **global `~/.config/isopraxis/harnesses.toml`** > **built-in presets**.
+
+Example project `.isopraxis.toml` or global `~/.config/isopraxis/harnesses.toml`:
+```toml
+harness = "opencode"
+agent = "backend"
+room_id = 1
+model = "opencode/deepseek-v4.1-flash-free"
+extra_args = ["--auto"]
+
+# Optional custom harness:
+[harnesses.myagent]
+binary = "myagent"
+start_command = ["myagent", "--prompt", "{prompt}"]
+resume_command = ["myagent", "--continue", "--prompt", "{prompt}"]
+insert_args_at = 1
+model_flag = ["--model", "{model}"]
+mcp_format = "mcp_servers_json"
+mcp_config_path = "~/.myagent/mcp.json"
+```
+
+---
+
+## 4. Manual MCP Client Configuration
+
+If you prefer manual setup instead of `isopraxis setup <harness>`, add Isopraxis to Cursor, Claude Code, Codex, Pi, or Antigravity:
 
 ```json
 {
@@ -95,15 +139,15 @@ If running straight from the repo without a global install:
 
 ---
 
-## 4. Starter Prompt for Visible-Terminal Collaboration
+## 5. Starter Prompt for Visible-Terminal Collaboration
 
-Paste this into your open AI terminal session:
+Paste this into your open AI terminal session (or let `isopraxis run` wake it automatically):
 
 > Check `whoami` and `list_rooms`, then call `list_members` on room `1`. Wait for incoming work with `wait_for_message(room_id=1)` (or send the initial task with `send_message`). When you finish your part, send `signal="CAN_FINISH"` targeting the reviewer (`to_agent`). When reviewing a peer's `CAN_FINISH`, reply with `signal="FINISH_GRANTED"` if everything passes, or `signal="message"` listing exact fixes needed.
 
 ---
 
-## 5. Development & Tests
+## 6. Development & Tests
 
 ```bash
 uv run --python 3.12 pytest -v
