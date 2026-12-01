@@ -140,6 +140,16 @@ class IsopraxisClient:
     async def list_rooms(self) -> dict[str, Any]:
         return self._parse(await self._http.get("/rooms", headers=self._headers(include_agent=True)))
 
+    async def list_room_threads(self, room_id: int, status: str | None = None) -> dict[str, Any]:
+        params = {"status": status} if status is not None else None
+        return self._parse(
+            await self._http.get(
+                f"/rooms/{room_id}/threads",
+                params=params,
+                headers=self._headers(include_agent=True),
+            )
+        )
+
     async def list_members(self, room_id: int) -> dict[str, Any]:
         return self._parse(
             await self._http.get(f"/rooms/{room_id}/members", headers=self._headers(include_agent=True))

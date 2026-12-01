@@ -14,12 +14,14 @@ from typing import Any
 
 import asyncpg
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 SLUG_RE = re.compile(r"^[a-z0-9_-]{2,32}$")
 MAX_BODY_BYTES = 32_768
 VALID_SIGNALS = {"message", "CAN_FINISH", "FINISH_GRANTED"}
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
+UI_PATH = Path(__file__).with_name("ui.html")
 
 
 def normalize_slug(raw: str, label: str = "handle/slug") -> str:
@@ -309,6 +311,12 @@ def create_app(database_url: str | None = None, invite_secret: str | None = None
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/ui", response_class=HTMLResponse)
+    async def web_ui() -> HTMLResponse:
+        if not UI_PATH.exists():
+            raise HTTPException(status_code=404, detail="ui_not_found")
+        return HTMLResponse(content=UI_PATH.read_text(encoding="utf-8"))
 
     @app.post("/register")
     async def register(payload: RegisterBody, request: Request) -> dict[str, Any]:
@@ -628,6 +636,61 @@ def create_app(database_url: str | None = None, invite_secret: str | None = None
                 }
                 for r in rooms
             ]
+        }
+
+    @app.get("/rooms/{room_id}/threads")
+    async def list_room_threads(
+        room_id: int,
+        status: str | None = Query(default=None),
+        user: asyncpg.Record = Depends(require_user),
+        agent_slug: str | None = Depends(optional_agent_slug),
+        pool: asyncpg.Pool = Depends(get_pool),
+    ) -> dict[str, Any]:
+        if status is not None and status not in {"open", "finish_requested", "closed"}:
+            raise HTTPException(status_code=400, detail="invalid_status")
+        async with pool.acquire() as conn:
+            await assert_room_access(conn, user["id"], room_id, agent_slug)
+            rows = await conn.fetch(
+                """
+                SELECT t.*,
+                       u.handle AS finish_target_handle,
+                       a.slug AS finish_target_slug,
+                       COUNT(m.id)::int AS message_count,
+                       MAX(m.created_at) AS last_message_at
+                FROM threads t
+                LEFT JOIN agents a ON a.id = t.finish_target_agent_id
+                LEFT JOIN users u ON u.id = a.user_id
+                LEFT JOIN messages m ON m.thread_id = t.id
+                WHERE t.room_id = $1
+                  AND ($2::text IS NULL OR t.status = $2)
+                GROUP BY t.id, u.handle, a.slug
+                ORDER BY t.id DESC
+                """,
+                room_id,
+                status,
+            )
+        return {
+            "room_id": room_id,
+            "threads": [
+                {
+                    "id": r["id"],
+                    "room_id": r["room_id"],
+                    "title": r["title"],
+                    "status": r["status"],
+                    "turn_count": r["turn_count"],
+                    "max_turns": r["max_turns"],
+                    "finish_target": (
+                        format_agent_ref(r["finish_target_handle"], r["finish_target_slug"])
+                        if r["finish_target_handle"] and r["finish_target_slug"]
+                        else None
+                    ),
+                    "created_at": r["created_at"].isoformat(),
+                    "closed_at": r["closed_at"].isoformat() if r["closed_at"] else None,
+                    "message_count": r["message_count"],
+                    "last_message_at": r["last_message_at"].isoformat() if r["last_message_at"] else None,
+                }
+                for r in rows
+            ],
         }
 
     @app.get("/rooms/{room_id}/members")

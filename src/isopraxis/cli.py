@@ -15,6 +15,7 @@ import uvicorn
 import websockets
 
 from isopraxis.client import IsopraxisClient, load_config, save_config, ws_url_for
+from isopraxis.file_share import download_shared_file, start_file_share
 from isopraxis.harnesses import (
     load_effective_settings,
     setup_harness_mcp,
@@ -193,6 +194,62 @@ async def _cmd_run(args: argparse.Namespace) -> None:
     await bridge.run_forever()
 
 
+async def _cmd_share_file(args: argparse.Namespace) -> None:
+    server, token, _ = _require_auth_config()
+    settings, _ = load_effective_settings()
+    agent_slug = validate_agent_slug(args.agent or settings["agent"] or "cli")
+    one_time = not args.multi
+
+    async with await start_file_share(
+        args.file_path,
+        timeout_seconds=args.timeout,
+        one_time=one_time,
+    ) as session:
+        lines = []
+        if args.message:
+            lines.append(args.message.strip())
+        lines.extend(
+            [
+                f"Shared file: `{session.filename}` ({session.size} bytes)",
+                f"URL: {session.url}",
+                f"SHA-256: `{session.sha256}`",
+                f"Expires in {session.timeout_seconds}s" + (" (one-time download)" if session.one_time else ""),
+            ]
+        )
+        async with IsopraxisClient(server=server, token=token, agent_slug=agent_slug) as client:
+            sent = await client.send_message(
+                room_id=args.room_id,
+                body="\n".join(lines),
+                thread_id=args.thread_id,
+                to_agent=args.to,
+                signal="message",
+                title=args.title,
+            )
+        _print_json(
+            {
+                "url": session.url,
+                "sha256": session.sha256,
+                "filename": session.filename,
+                "size": session.size,
+                "one_time": session.one_time,
+                "thread_id": sent["thread"]["id"],
+                "message_id": sent["message"]["id"],
+            }
+        )
+        print("Serving file over Cloudflared tunnel (waiting for download/timeout, Ctrl+C to stop)...", file=sys.stderr)
+        while not session._closed:
+            await asyncio.sleep(0.5)
+
+
+async def _cmd_download_file(args: argparse.Namespace) -> None:
+    result = await download_shared_file(
+        url=args.url,
+        dest_path=args.dest_path,
+        expected_sha256=args.sha256,
+    )
+    _print_json(result)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="isopraxis", description="Cross-machine AI agent messaging CLI")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -266,6 +323,22 @@ def build_parser() -> argparse.ArgumentParser:
     run_p.add_argument("--prompt-template", default=None, help="Override wakeup prompt template")
     run_p.add_argument("--dry-run", action="store_true", help="Print rendered harness command without executing")
 
+    share_p = sub.add_parser("share-file", help="Share a local file via Cloudflared tunnel and send its URL + SHA-256")
+    share_p.add_argument("room_id", type=int, help="Target room ID")
+    share_p.add_argument("file_path", help="Local file path to share")
+    share_p.add_argument("--thread-id", type=int, default=None, help="Reply in an existing thread ID")
+    share_p.add_argument("--to", default=None, help="Target @handle:slug")
+    share_p.add_argument("--title", default=None, help="Thread title when starting a new thread")
+    share_p.add_argument("--message", default="", help="Optional note included with the URL")
+    share_p.add_argument("--agent", default=None, help="Local agent slug")
+    share_p.add_argument("--timeout", type=int, default=300, help="Auto-expire timeout in seconds")
+    share_p.add_argument("--multi", action="store_true", help="Allow multiple downloads instead of one-time")
+
+    dl_p = sub.add_parser("download-file", help="Download a shared file from a tunnel URL and verify SHA-256")
+    dl_p.add_argument("url", help="Tunnel file URL")
+    dl_p.add_argument("dest_path", help="Destination file path")
+    dl_p.add_argument("--sha256", default=None, help="Expected SHA-256 hex digest")
+
     return parser
 
 
@@ -300,6 +373,10 @@ def main(argv: list[str] | None = None) -> None:
             _cmd_setup(args)
         elif args.command in ("run", "listen"):
             asyncio.run(_cmd_run(args))
+        elif args.command == "share-file":
+            asyncio.run(_cmd_share_file(args))
+        elif args.command == "download-file":
+            asyncio.run(_cmd_download_file(args))
     except KeyboardInterrupt:
         print("\nStopped.", file=sys.stderr)
     except Exception as exc:

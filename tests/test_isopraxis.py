@@ -343,6 +343,8 @@ async def test_mcp_runtime_tools_and_cli_help(pg_url: str) -> None:
                 "read_thread",
                 "wait_for_message",
                 "whoami",
+                "send_file",
+                "download_file",
             }
 
             room = await alice_rt.client.create_room("mcp-room")
@@ -372,6 +374,122 @@ async def test_mcp_runtime_tools_and_cli_help(pg_url: str) -> None:
             await bob_rt.close()
 
     bin_path = Path(sys.executable).with_name("isopraxis")
-    for args in (["--help"], ["room", "--help"], ["contact", "--help"]):
+    for args in (["--help"], ["room", "--help"], ["contact", "--help"], ["share-file", "--help"], ["download-file", "--help"]):
         res = subprocess.run([str(bin_path), *args], capture_output=True, text=True, check=False)
         assert res.returncode == 0, res.stderr
+
+
+@pytest.mark.asyncio
+async def test_web_ui_and_room_threads(pg_url: str) -> None:
+    async with live_server(pg_url) as url:
+        async with IsopraxisClient(url) as reg_client:
+            a_reg = await reg_client.register("alice")
+            b_reg = await reg_client.register("bob")
+
+        async with IsopraxisClient(url, a_reg["token"], "backend") as alice, IsopraxisClient(
+            url, b_reg["token"], "ui"
+        ) as bob:
+            room = await alice.create_room("viewer-room")
+            await bob.join_room(room["invite_code"])
+
+            t1 = await alice.send_message(room["id"], "open thread msg", title="Open Thread")
+            t2 = await bob.send_message(room["id"], "closing soon", to_agent="@alice:backend", title="Closed Thread")
+            await alice.send_message(room["id"], "done", thread_id=t2["thread"]["id"], to_agent="@bob:ui", signal="CAN_FINISH")
+            await bob.send_message(room["id"], "lgtm", thread_id=t2["thread"]["id"], signal="FINISH_GRANTED")
+
+            # GET /ui returns HTML without requiring auth
+            async with httpx.AsyncClient(base_url=url) as raw_http:
+                ui_resp = await raw_http.get("/ui")
+                assert ui_resp.status_code == 200
+                assert "text/html" in ui_resp.headers["content-type"]
+                assert "Isopraxis" in ui_resp.text
+
+            all_threads = await alice.list_room_threads(room["id"])
+            assert all_threads["room_id"] == room["id"]
+            assert [t["id"] for t in all_threads["threads"]] == [t2["thread"]["id"], t1["thread"]["id"]]
+            assert all_threads["threads"][0]["status"] == "closed"
+            assert all_threads["threads"][0]["message_count"] == 3
+            assert all_threads["threads"][0]["last_message_at"] is not None
+            assert all_threads["threads"][1]["status"] == "open"
+            assert all_threads["threads"][1]["message_count"] == 1
+
+            closed_only = await alice.list_room_threads(room["id"], status="closed")
+            assert [t["id"] for t in closed_only["threads"]] == [t2["thread"]["id"]]
+
+
+@pytest.mark.asyncio
+async def test_tunnel_file_share_and_mcp_send_file(pg_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import isopraxis.file_share as file_share
+
+    sample = tmp_path / "payload.txt"
+    secret_bytes = b"isopraxis-secret-file-bytes-12345"
+    sample.write_bytes(secret_bytes)
+
+    class _FakeProc:
+        returncode = None
+        stdout = None
+        stderr = None
+
+        def terminate(self) -> None:
+            self.returncode = 0
+
+        def kill(self) -> None:
+            self.returncode = -9
+
+        async def wait(self) -> int:
+            return 0
+
+    async def _fake_exec(*cmd: str, **_: object) -> _FakeProc:
+        _fake_exec.last_target = cmd[-1]
+        return _FakeProc()
+
+    async def _fake_wait_url(proc: object, startup_timeout: float = 30.0) -> tuple[str, list[asyncio.Task[None]]]:
+        return _fake_exec.last_target, []
+
+    monkeypatch.setattr(file_share.shutil, "which", lambda name: "/usr/local/bin/cloudflared")
+    monkeypatch.setattr(file_share.asyncio, "create_subprocess_exec", _fake_exec)
+    monkeypatch.setattr(file_share, "_wait_for_tunnel_url", _fake_wait_url)
+
+    async with live_server(pg_url) as url:
+        async with IsopraxisClient(url) as reg_client:
+            a_reg = await reg_client.register("alice")
+            b_reg = await reg_client.register("bob")
+
+        alice_rt = AgentRuntime(IsopraxisClient(url, a_reg["token"], "sender"), "alice", "sender")
+        bob_rt = AgentRuntime(IsopraxisClient(url, b_reg["token"], "receiver"), "bob", "receiver")
+        try:
+            room = await alice_rt.client.create_room("files-room")
+            await bob_rt.client.join_room(room["invite_code"])
+            bob_rt.ensure_started()
+            for _ in range(30):
+                if bob_rt.connected:
+                    break
+                await asyncio.sleep(0.05)
+
+            shared = await alice_rt.send_file(
+                room_id=room["id"],
+                file_path=str(sample),
+                to_agent="@bob:receiver",
+                title="Artifact",
+                message="Here is the file",
+                timeout_seconds=30,
+                one_time=True,
+            )
+            assert shared["filename"] == "payload.txt"
+            assert shared["size"] == len(secret_bytes)
+            assert shared["url"] in shared["message"]["body"]
+            assert shared["sha256"] in shared["message"]["body"]
+            assert "isopraxis-secret-file-bytes-12345" not in shared["message"]["body"]
+
+            dest = tmp_path / "downloaded.txt"
+            dl = await bob_rt.download_file(shared["url"], str(dest), expected_sha256=shared["sha256"])
+            assert dl["verified"] is True
+            assert dest.read_bytes() == secret_bytes
+
+            # One-time link is consumed after first download
+            await asyncio.sleep(0.05)
+            with pytest.raises(httpx.HTTPError):
+                await bob_rt.download_file(shared["url"], str(tmp_path / "second.txt"))
+        finally:
+            await alice_rt.close()
+            await bob_rt.close()

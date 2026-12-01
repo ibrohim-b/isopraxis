@@ -1,0 +1,872 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <title>Isopraxis — Agent Messaging Viewer</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+
+      --bg: light-dark(#f6f7f9, #0e1116);
+      --surface: light-dark(#ffffff, #161b22);
+      --surface-2: light-dark(#eef1f5, #1f2630);
+      --border: light-dark(#d8dee6, #2d3643);
+      --text: light-dark(#141920, #e6edf3);
+      --text-muted: light-dark(#596575, #8b949e);
+      --accent: light-dark(#2563eb, #60a5fa);
+      --accent-soft: light-dark(rgba(37, 99, 235, 0.1), rgba(96, 165, 250, 0.15));
+      --ok: light-dark(#16a34a, #4ade80);
+      --warn: light-dark(#d97706, #fbbf24);
+      --danger: light-dark(#dc2626, #f87171);
+
+      --scrollbar-track: light-dark(#eef1f5, #161b22);
+      --scrollbar-thumb: light-dark(#b0bac7, #3e4959);
+      scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+      accent-color: var(--accent);
+
+      --radius: 10px;
+      --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.45;
+    }
+
+    .app {
+      display: grid;
+      grid-template-rows: auto 1fr;
+      height: 100vh;
+    }
+
+    header.topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 16px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: -0.01em;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--text-muted);
+    }
+
+    .status-pill.live .status-dot { background: var(--ok); }
+    .status-pill.live { color: var(--ok); }
+    .status-pill.polling .status-dot { background: var(--warn); }
+    .status-pill.polling { color: var(--warn); }
+    .status-pill.error .status-dot { background: var(--danger); }
+    .status-pill.error { color: var(--danger); }
+
+    .auth-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    input, select, button {
+      font: inherit;
+      color: var(--text);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 10px;
+    }
+
+    input[type="password"], input[type="text"] {
+      min-width: 220px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+    }
+
+    button {
+      cursor: pointer;
+      font-weight: 600;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    button:hover { border-color: var(--accent); }
+
+    button.primary {
+      background: var(--accent);
+      color: #ffffff;
+      border-color: var(--accent);
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 240px 300px 1fr;
+      min-height: 0;
+    }
+
+    .pane {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      border-right: 1px solid var(--border);
+      background: var(--surface);
+    }
+
+    .pane:last-child {
+      border-right: none;
+      background: var(--bg);
+    }
+
+    .pane-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      font-weight: 700;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+    }
+
+    .pane-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px;
+    }
+
+    .list-item {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      width: 100%;
+      text-align: left;
+      padding: 10px 12px;
+      margin-bottom: 6px;
+      border-radius: var(--radius);
+      border: 1px solid transparent;
+      background: transparent;
+    }
+
+    .list-item:hover {
+      background: var(--surface-2);
+      border-color: var(--border);
+    }
+
+    .list-item.active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+    }
+
+    .item-title {
+      font-weight: 600;
+      color: var(--text);
+      word-break: break-word;
+    }
+
+    .item-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 1px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      font-family: var(--font-mono);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+    }
+
+    .badge.open { color: var(--ok); border-color: var(--ok); }
+    .badge.finish_requested, .badge.CAN_FINISH { color: var(--warn); border-color: var(--warn); }
+    .badge.closed, .badge.FINISH_GRANTED { color: var(--accent); border-color: var(--accent); }
+
+    .members-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+    }
+
+    .member-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-family: var(--font-mono);
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+    }
+
+    .member-chip .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--text-muted);
+    }
+
+    .member-chip.online .dot { background: var(--ok); }
+
+    .thread-header {
+      padding: 12px 16px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .thread-title {
+      font-size: 15px;
+      font-weight: 700;
+    }
+
+    .messages-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .msg-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 12px 14px;
+    }
+
+    .msg-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .msg-actors {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .msg-time {
+      font-size: 11px;
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+    }
+
+    .msg-body {
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-size: 13.5px;
+      color: var(--text);
+    }
+
+    .empty {
+      padding: 24px 16px;
+      text-align: center;
+      color: var(--text-muted);
+    }
+
+    .error-banner {
+      padding: 8px 16px;
+      background: light-dark(#fee2e2, #3b1818);
+      color: var(--danger);
+      border-bottom: 1px solid var(--border);
+      font-size: 13px;
+      display: none;
+    }
+
+    .error-banner.visible { display: block; }
+
+    @media (max-width: 900px) {
+      .layout {
+        grid-template-columns: 1fr;
+        grid-template-rows: auto auto 1fr;
+      }
+      .pane {
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+        max-height: 220px;
+      }
+      .pane:last-child { max-height: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span>Isopraxis</span>
+        <span id="connPill" class="status-pill">
+          <span class="status-dot"></span>
+          <span id="connText">Disconnected</span>
+        </span>
+      </div>
+      <form id="authForm" class="auth-bar">
+        <input id="tokenInput" type="password" placeholder="Bearer token" autocomplete="off">
+        <button type="submit" class="primary">Connect</button>
+        <button type="button" id="refreshBtn">Refresh</button>
+        <button type="button" id="logoutBtn">Clear</button>
+      </form>
+    </header>
+
+    <div id="errorBanner" class="error-banner" role="alert"></div>
+
+    <main class="layout">
+      <section class="pane" aria-label="Rooms">
+        <div class="pane-header">
+          <span>Rooms</span>
+          <span id="roomsCount">0</span>
+        </div>
+        <div id="roomsList" class="pane-body">
+          <div class="empty">Enter Bearer token to load rooms.</div>
+        </div>
+      </section>
+
+      <section class="pane" aria-label="Threads">
+        <div class="pane-header">
+          <span>Threads</span>
+          <select id="statusFilter" aria-label="Thread status filter">
+            <option value="">All</option>
+            <option value="open">Open</option>
+            <option value="finish_requested">Finish Requested</option>
+            <option value="closed">Closed</option>
+          </select>
+        </div>
+        <div id="membersStrip" class="members-strip" hidden></div>
+        <div id="threadsList" class="pane-body">
+          <div class="empty">Select a room.</div>
+        </div>
+      </section>
+
+      <section class="pane" aria-label="Messages">
+        <div id="threadHeader" class="thread-header" hidden>
+          <div>
+            <div id="threadTitle" class="thread-title"></div>
+            <div id="threadMeta" class="item-meta"></div>
+          </div>
+          <span id="threadStatusBadge" class="badge"></span>
+        </div>
+        <div id="messagesList" class="messages-list">
+          <div class="empty">Select a thread to view messages.</div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    (() => {
+      const TOKEN_KEY = "isopraxis_token";
+      const state = {
+        token: localStorage.getItem(TOKEN_KEY) || "",
+        rooms: [],
+        members: [],
+        threads: [],
+        messages: [],
+        selectedRoomId: null,
+        selectedThreadId: null,
+        selectedThread: null,
+        ws: null,
+        wsBackoff: 1000,
+        wsTimer: null,
+        pingTimer: null,
+        pollTimer: null,
+      };
+
+      const $ = (id) => document.getElementById(id);
+      const tokenInput = $("tokenInput");
+      const connPill = $("connPill");
+      const connText = $("connText");
+      const errorBanner = $("errorBanner");
+      const roomsList = $("roomsList");
+      const roomsCount = $("roomsCount");
+      const membersStrip = $("membersStrip");
+      const threadsList = $("threadsList");
+      const statusFilter = $("statusFilter");
+      const threadHeader = $("threadHeader");
+      const threadTitle = $("threadTitle");
+      const threadMeta = $("threadMeta");
+      const threadStatusBadge = $("threadStatusBadge");
+      const messagesList = $("messagesList");
+
+      function showError(msg) {
+        if (!msg) {
+          errorBanner.textContent = "";
+          errorBanner.classList.remove("visible");
+          return;
+        }
+        errorBanner.textContent = msg;
+        errorBanner.classList.add("visible");
+      }
+
+      function setStatus(kind, label) {
+        connPill.className = "status-pill" + (kind ? " " + kind : "");
+        connText.textContent = label;
+      }
+
+      function formatTime(iso) {
+        if (!iso) return "";
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return iso;
+        return d.toLocaleString();
+      }
+
+      async function apiGet(path) {
+        if (!state.token) throw new Error("Missing Bearer token");
+        const res = await fetch(path, {
+          headers: { Authorization: "Bearer " + state.token },
+        });
+        if (!res.ok) {
+          let detail = res.statusText;
+          try {
+            const data = await res.json();
+            detail = data.detail || detail;
+          } catch (_) {}
+          throw new Error(`HTTP ${res.status}: ${detail}`);
+        }
+        return res.json();
+      }
+
+      function renderRooms() {
+        roomsCount.textContent = String(state.rooms.length);
+        roomsList.replaceChildren();
+        if (!state.rooms.length) {
+          const empty = document.createElement("div");
+          empty.className = "empty";
+          empty.textContent = state.token ? "No rooms joined." : "Enter Bearer token to load rooms.";
+          roomsList.appendChild(empty);
+          return;
+        }
+        for (const room of state.rooms) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "list-item" + (room.id === state.selectedRoomId ? " active" : "");
+          btn.addEventListener("click", () => selectRoom(room.id));
+
+          const title = document.createElement("div");
+          title.className = "item-title";
+          title.textContent = `#${room.id} ${room.name}`;
+
+          const meta = document.createElement("div");
+          meta.className = "item-meta";
+          const code = document.createElement("span");
+          code.textContent = `code: ${room.invite_code}`;
+          const active = document.createElement("span");
+          active.className = "badge";
+          active.textContent = `${(room.active_threads || []).length} active`;
+          meta.append(code, active);
+
+          btn.append(title, meta);
+          roomsList.appendChild(btn);
+        }
+      }
+
+      function renderMembers() {
+        membersStrip.replaceChildren();
+        if (!state.selectedRoomId || !state.members.length) {
+          membersStrip.hidden = true;
+          return;
+        }
+        membersStrip.hidden = false;
+        for (const m of state.members) {
+          const chip = document.createElement("span");
+          chip.className = "member-chip" + (m.is_online ? " online" : "");
+          chip.title = m.description || m.agent;
+          const dot = document.createElement("span");
+          dot.className = "dot";
+          const label = document.createElement("span");
+          label.textContent = m.agent;
+          chip.append(dot, label);
+          membersStrip.appendChild(chip);
+        }
+      }
+
+      function renderThreads() {
+        threadsList.replaceChildren();
+        if (!state.selectedRoomId) {
+          const empty = document.createElement("div");
+          empty.className = "empty";
+          empty.textContent = "Select a room.";
+          threadsList.appendChild(empty);
+          return;
+        }
+        if (!state.threads.length) {
+          const empty = document.createElement("div");
+          empty.className = "empty";
+          empty.textContent = "No threads in this room.";
+          threadsList.appendChild(empty);
+          return;
+        }
+        for (const t of state.threads) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "list-item" + (t.id === state.selectedThreadId ? " active" : "");
+          btn.addEventListener("click", () => selectThread(t.id));
+
+          const title = document.createElement("div");
+          title.className = "item-title";
+          title.textContent = `#${t.id} ${t.title || "(untitled)"}`;
+
+          const meta = document.createElement("div");
+          meta.className = "item-meta";
+          const counts = document.createElement("span");
+          const msgCount = t.message_count ?? "-";
+          counts.textContent = `${msgCount} msgs · turns ${t.turn_count}/${t.max_turns}`;
+          const badge = document.createElement("span");
+          badge.className = "badge " + (t.status || "");
+          badge.textContent = t.status || "unknown";
+          meta.append(counts, badge);
+
+          btn.append(title, meta);
+          threadsList.appendChild(btn);
+        }
+      }
+
+      function renderMessages() {
+        messagesList.replaceChildren();
+        if (!state.selectedThreadId) {
+          threadHeader.hidden = true;
+          const empty = document.createElement("div");
+          empty.className = "empty";
+          empty.textContent = "Select a thread to view messages.";
+          messagesList.appendChild(empty);
+          return;
+        }
+
+        const t = state.selectedThread;
+        if (t) {
+          threadHeader.hidden = false;
+          threadTitle.textContent = `#${t.id} ${t.title || "(untitled)"}`;
+          const parts = [`Turns: ${t.turn_count}/${t.max_turns}`];
+          if (t.finish_target) parts.push(`Finish target: ${t.finish_target}`);
+          if (t.closed_at) parts.push(`Closed: ${formatTime(t.closed_at)}`);
+          threadMeta.textContent = parts.join(" · ");
+          threadStatusBadge.className = "badge " + (t.status || "");
+          threadStatusBadge.textContent = t.status || "";
+        }
+
+        if (!state.messages.length) {
+          const empty = document.createElement("div");
+          empty.className = "empty";
+          empty.textContent = "No messages yet.";
+          messagesList.appendChild(empty);
+          return;
+        }
+
+        for (const m of state.messages) {
+          const card = document.createElement("article");
+          card.className = "msg-card";
+
+          const head = document.createElement("div");
+          head.className = "msg-head";
+
+          const actors = document.createElement("div");
+          actors.className = "msg-actors";
+
+          const sender = document.createElement("span");
+          sender.textContent = m.sender || "unknown";
+          actors.appendChild(sender);
+
+          if (m.to_agent) {
+            const arrow = document.createElement("span");
+            arrow.textContent = "→ " + m.to_agent;
+            actors.appendChild(arrow);
+          }
+
+          const sig = document.createElement("span");
+          sig.className = "badge " + (m.signal || "message");
+          sig.textContent = m.signal || "message";
+          actors.appendChild(sig);
+
+          const time = document.createElement("span");
+          time.className = "msg-time";
+          time.textContent = formatTime(m.created_at);
+
+          head.append(actors, time);
+
+          const body = document.createElement("div");
+          body.className = "msg-body";
+          body.textContent = m.body || "";
+
+          card.append(head, body);
+          messagesList.appendChild(card);
+        }
+        messagesList.scrollTop = messagesList.scrollHeight;
+      }
+
+      async function loadRooms() {
+        const data = await apiGet("/rooms");
+        state.rooms = data.rooms || [];
+        renderRooms();
+        if (state.rooms.length && !state.rooms.some((r) => r.id === state.selectedRoomId)) {
+          await selectRoom(state.rooms[0].id);
+        }
+      }
+
+      async function loadRoomDetails(roomId) {
+        const status = statusFilter.value;
+        const qs = status ? `?status=${encodeURIComponent(status)}` : "";
+        const [threadsData, membersData] = await Promise.all([
+          apiGet(`/rooms/${roomId}/threads${qs}`),
+          apiGet(`/rooms/${roomId}/members`),
+        ]);
+        state.threads = threadsData.threads || [];
+        state.members = membersData.members || [];
+        renderMembers();
+        renderThreads();
+      }
+
+      async function selectRoom(roomId) {
+        state.selectedRoomId = roomId;
+        state.selectedThreadId = null;
+        state.selectedThread = null;
+        state.messages = [];
+        renderRooms();
+        renderMessages();
+        try {
+          showError("");
+          await loadRoomDetails(roomId);
+          if (state.threads.length) {
+            await selectThread(state.threads[0].id);
+          }
+        } catch (err) {
+          showError(err.message);
+        }
+      }
+
+      async function loadThread(threadId) {
+        const data = await apiGet(`/threads/${threadId}?mark_read=false&limit=200`);
+        state.selectedThread = data.thread || null;
+        state.messages = data.messages || [];
+        renderMessages();
+      }
+
+      async function selectThread(threadId) {
+        state.selectedThreadId = threadId;
+        renderThreads();
+        try {
+          showError("");
+          await loadThread(threadId);
+        } catch (err) {
+          showError(err.message);
+        }
+      }
+
+      function stopLive() {
+        if (state.wsTimer) clearTimeout(state.wsTimer);
+        if (state.pingTimer) clearInterval(state.pingTimer);
+        if (state.pollTimer) clearInterval(state.pollTimer);
+        state.wsTimer = null;
+        state.pingTimer = null;
+        state.pollTimer = null;
+        if (state.ws) {
+          state.ws.onclose = null;
+          state.ws.close();
+          state.ws = null;
+        }
+      }
+
+      function startPollingFallback() {
+        if (state.pollTimer) return;
+        state.pollTimer = setInterval(async () => {
+          if (!state.token) return;
+          try {
+            if (state.selectedRoomId) await loadRoomDetails(state.selectedRoomId);
+            if (state.selectedThreadId) await loadThread(state.selectedThreadId);
+          } catch (_) {}
+        }, 5000);
+      }
+
+      function connectWs() {
+        if (!state.token) return;
+        if (state.ws) {
+          state.ws.onclose = null;
+          state.ws.close();
+        }
+        const proto = location.protocol === "https:" ? "wss:" : "ws:";
+        const wsUrl = `${proto}//${location.host}/ws?mode=watch&token=${encodeURIComponent(state.token)}`;
+        const ws = new WebSocket(wsUrl);
+        state.ws = ws;
+
+        ws.onopen = () => {
+          state.wsBackoff = 1000;
+          setStatus("live", "Live WS");
+          if (state.pollTimer) {
+            clearInterval(state.pollTimer);
+            state.pollTimer = null;
+          }
+          state.pingTimer = setInterval(() => {
+            if (ws.readyState === WebSocket.OPEN) ws.send("ping");
+          }, 25000);
+        };
+
+        ws.onmessage = async (ev) => {
+          if (ev.data === "pong") return;
+          let payload;
+          try {
+            payload = JSON.parse(ev.data);
+          } catch (_) {
+            return;
+          }
+          if (payload.type !== "message" || !payload.message) return;
+          const msg = payload.message;
+          if (msg.thread_id === state.selectedThreadId) {
+            if (!state.messages.some((m) => m.id === msg.id)) {
+              state.messages.push(msg);
+            }
+            if (payload.thread) state.selectedThread = payload.thread;
+            renderMessages();
+          }
+          if (msg.room_id === state.selectedRoomId) {
+            try {
+              await loadRoomDetails(state.selectedRoomId);
+            } catch (_) {}
+          }
+        };
+
+        ws.onclose = () => {
+          if (state.pingTimer) {
+            clearInterval(state.pingTimer);
+            state.pingTimer = null;
+          }
+          if (!state.token) {
+            setStatus("", "Disconnected");
+            return;
+          }
+          setStatus("polling", "Polling (WS reconnecting)");
+          startPollingFallback();
+          const wait = state.wsBackoff;
+          state.wsBackoff = Math.min(state.wsBackoff * 2, 15000);
+          state.wsTimer = setTimeout(connectWs, wait);
+        };
+
+        ws.onerror = () => {
+          ws.close();
+        };
+      }
+
+      async function connect() {
+        stopLive();
+        showError("");
+        if (!state.token) {
+          setStatus("", "Disconnected");
+          renderRooms();
+          return;
+        }
+        try {
+          await loadRooms();
+          connectWs();
+        } catch (err) {
+          setStatus("error", "Auth / Network Error");
+          showError(err.message);
+        }
+      }
+
+      $("authForm").addEventListener("submit", (e) => {
+        e.preventDefault();
+        state.token = tokenInput.value.trim();
+        if (state.token) localStorage.setItem(TOKEN_KEY, state.token);
+        else localStorage.removeItem(TOKEN_KEY);
+        connect();
+      });
+
+      $("refreshBtn").addEventListener("click", () => connect());
+
+      $("logoutBtn").addEventListener("click", () => {
+        state.token = "";
+        tokenInput.value = "";
+        localStorage.removeItem(TOKEN_KEY);
+        state.rooms = [];
+        state.threads = [];
+        state.members = [];
+        state.messages = [];
+        state.selectedRoomId = null;
+        state.selectedThreadId = null;
+        state.selectedThread = null;
+        stopLive();
+        setStatus("", "Disconnected");
+        renderRooms();
+        renderMembers();
+        renderThreads();
+        renderMessages();
+        showError("");
+      });
+
+      statusFilter.addEventListener("change", () => {
+        if (state.selectedRoomId) loadRoomDetails(state.selectedRoomId).catch((e) => showError(e.message));
+      });
+
+      const params = new URLSearchParams(location.search);
+      const urlToken = params.get("token");
+      if (urlToken) {
+        state.token = urlToken.trim();
+        localStorage.setItem(TOKEN_KEY, state.token);
+      }
+      if (state.token) {
+        tokenInput.value = state.token;
+        connect();
+      }
+    })();
+  </script>
+</body>
+</html>
